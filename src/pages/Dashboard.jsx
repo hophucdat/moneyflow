@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { getMonthlyReports } from "../utils/monthlyReports";
+import { getTransactions } from "../utils/storage";
 
 import {
   Chart as ChartJS,
@@ -12,9 +13,6 @@ import {
 } from "chart.js";
 
 import { Bar, Pie } from "react-chartjs-2";
-
-import { db } from "../firebase";
-import { collection, getDocs } from "firebase/firestore";
 
 ChartJS.register(
   CategoryScale,
@@ -48,27 +46,39 @@ export default function Dashboard() {
     return () => observer.disconnect();
   }, []);
 
-  // 🔥 FIREBASE LOAD DATA (THAY localStorage)
   const loadData = async () => {
     try {
-      const snap = await getDocs(collection(db, "transactions"));
+      const data = await getTransactions();
 
-      const data = snap.docs.map((doc) => ({
-        id: doc.id,
-        ...doc.data(),
-      }));
+      setTransactions(Array.isArray(data) ? data : []);
 
-      setTransactions(data);
-
-      // tạm giữ localStorage cho target (chưa migrate settings)
-      setTarget(Number(localStorage.getItem("monthTarget")) || 0);
+      setTarget(
+        Number(localStorage.getItem("monthTarget")) || 0
+      );
     } catch (err) {
-      console.log("Load error:", err);
+      console.error("Load error:", err);
+      setTransactions([]);
     }
   };
 
   useEffect(() => {
     loadData();
+
+    const handleUpdate = () => {
+      loadData();
+    };
+
+    window.addEventListener(
+      "transactionUpdated",
+      handleUpdate
+    );
+
+    return () => {
+      window.removeEventListener(
+        "transactionUpdated",
+        handleUpdate
+      );
+    };
   }, []);
 
   const {
@@ -123,9 +133,10 @@ export default function Dashboard() {
   }, [transactions]);
 
   const reports = useMemo(() => {
-    return getMonthlyReports(transactions, target).sort((a, b) =>
-      b.month.localeCompare(a.month)
-    );
+    return getMonthlyReports(
+      transactions,
+      target
+    ).sort((a, b) => b.month.localeCompare(a.month));
   }, [transactions, target]);
 
   const progress =
@@ -149,6 +160,7 @@ export default function Dashboard() {
     if (!value) return;
 
     const cleanValue = Number(value.replace(/\D/g, ""));
+
     if (!cleanValue) return;
 
     localStorage.setItem("monthTarget", cleanValue);
@@ -214,7 +226,8 @@ export default function Dashboard() {
       const category = item.category || "Khác";
 
       categorySummary[category] =
-        (categorySummary[category] || 0) + Number(item.amount);
+        (categorySummary[category] || 0) +
+        Number(item.amount);
     });
 
     return {
@@ -240,14 +253,18 @@ export default function Dashboard() {
 
   const topExpenses = useMemo(() => {
     return [...expenseTransactions]
-      .sort((a, b) => Number(b.amount) - Number(a.amount))
+      .sort(
+        (a, b) => Number(b.amount) - Number(a.amount)
+      )
       .slice(0, 5);
   }, [expenseTransactions]);
 
   return (
     <div className="space-y-6">
       <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
-        <h1 className="text-3xl font-bold">Dashboard</h1>
+        <h1 className="text-3xl font-bold">
+          Dashboard
+        </h1>
 
         <button
           onClick={handleTarget}
@@ -257,7 +274,6 @@ export default function Dashboard() {
         </button>
       </div>
 
-      {/* Cards */}
       <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
         <Card title="Tổng Thu" value={income} bg="bg-green-600" />
         <Card title="Tổng Chi" value={expense} bg="bg-red-600" />
@@ -266,12 +282,25 @@ export default function Dashboard() {
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        <Card title="Thu Hôm Nay" value={todayIncome} bg="bg-emerald-600" />
-        <Card title="Chi Hôm Nay" value={todayExpense} bg="bg-orange-600" />
-        <Card title="Lãi Hôm Nay" value={todayProfit} bg="bg-cyan-600" />
+        <Card
+          title="Thu Hôm Nay"
+          value={todayIncome}
+          bg="bg-emerald-600"
+        />
+
+        <Card
+          title="Chi Hôm Nay"
+          value={todayExpense}
+          bg="bg-orange-600"
+        />
+
+        <Card
+          title="Lãi Hôm Nay"
+          value={todayProfit}
+          bg="bg-cyan-600"
+        />
       </div>
 
-      {/* Progress */}
       <div className="bg-white dark:bg-slate-900 p-6 rounded-2xl">
         <div className="flex justify-between mb-3">
           <span>Tiến độ</span>
@@ -286,12 +315,10 @@ export default function Dashboard() {
         </div>
       </div>
 
-      {/* Chart */}
       <div className="bg-white dark:bg-slate-900 p-6 rounded-2xl">
         <Bar data={chartData} options={chartOptions} />
       </div>
 
-      {/* Pie + Top */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <div className="bg-white dark:bg-slate-900 p-6 rounded-2xl">
           {expenseTransactions.length > 0 ? (
@@ -302,49 +329,88 @@ export default function Dashboard() {
         </div>
 
         <div className="lg:col-span-2 bg-white dark:bg-slate-900 p-6 rounded-2xl">
-          <h2 className="mb-4">Top chi</h2>
+          <h2 className="mb-4 font-bold text-lg">
+            Top chi tiêu
+          </h2>
 
-          {topExpenses.map((item) => (
-            <div key={item.id} className="flex justify-between py-2">
-              <div>
-                <div>{item.note}</div>
-                <div className="text-sm text-gray-400">{item.category}</div>
-              </div>
+          {topExpenses.length > 0 ? (
+            topExpenses.map((item) => (
+              <div
+                key={item.id}
+                className="flex justify-between py-2 border-b border-slate-200 dark:border-slate-800"
+              >
+                <div>
+                  <div>{item.note}</div>
 
-              <div className="text-red-500">
-                {Number(item.amount).toLocaleString("vi-VN")} ₫
+                  <div className="text-sm text-slate-500">
+                    {item.category}
+                  </div>
+                </div>
+
+                <div className="text-red-500 font-semibold">
+                  {Number(item.amount).toLocaleString(
+                    "vi-VN"
+                  )}{" "}
+                  ₫
+                </div>
               </div>
-            </div>
-          ))}
+            ))
+          ) : (
+            <p>Chưa có dữ liệu</p>
+          )}
         </div>
       </div>
 
-      {/* Monthly */}
       <div className="bg-white dark:bg-slate-900 p-6 rounded-2xl">
-        {reports.map((item) => (
-          <div key={item.month} className="flex justify-between py-2">
-            <div>
-              <div>{item.month}</div>
-              <div className="text-sm text-gray-400">
-                Thu: {item.income} | Chi: {item.expense}
-              </div>
-            </div>
+        <h2 className="font-bold text-lg mb-4">
+          Báo cáo theo tháng
+        </h2>
 
-            <div>{item.success ? "🟢" : "🔴"}</div>
-          </div>
-        ))}
+        {reports.length > 0 ? (
+          reports.map((item) => (
+            <div
+              key={item.month}
+              className="flex justify-between py-2 border-b border-slate-200 dark:border-slate-800"
+            >
+              <div>
+                <div>{item.month}</div>
+
+                <div className="text-sm text-slate-500">
+                  Thu:{" "}
+                  {Number(item.income).toLocaleString(
+                    "vi-VN"
+                  )}{" "}
+                  ₫
+                  {" • "}
+                  Chi:{" "}
+                  {Number(item.expense).toLocaleString(
+                    "vi-VN"
+                  )}{" "}
+                  ₫
+                </div>
+              </div>
+
+              <div>{item.success ? "🟢" : "🔴"}</div>
+            </div>
+          ))
+        ) : (
+          <p>Chưa có dữ liệu</p>
+        )}
       </div>
 
-      {/* Status */}
       <div className="bg-white dark:bg-slate-900 p-6 rounded-2xl">
         {target > 0 ? (
           income >= target ? (
-            <p className="text-green-500">Đạt chỉ tiêu</p>
+            <p className="text-green-500 font-semibold">
+              🎉 Đã đạt chỉ tiêu tháng
+            </p>
           ) : (
-            <p className="text-red-500">Chưa đạt</p>
+            <p className="text-red-500 font-semibold">
+              📉 Chưa đạt chỉ tiêu
+            </p>
           )
         ) : (
-          <p>Chưa đặt chỉ tiêu</p>
+          <p>Chưa đặt chỉ tiêu tháng</p>
         )}
       </div>
     </div>
@@ -355,6 +421,7 @@ function Card({ title, value, bg }) {
   return (
     <div className={`${bg} text-white p-5 rounded-xl`}>
       <div>{title}</div>
+
       <div className="text-2xl font-bold">
         {Number(value).toLocaleString("vi-VN")} ₫
       </div>
